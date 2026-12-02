@@ -286,9 +286,23 @@ function ask(){
   if(idx > CONFIRM){ stopAll(); return; }
   mark();
   const q = idx === CONFIRM ? '保存しますか？' : ITEMS[idx].q;
-  $('q').textContent = q; $('heard').textContent = ''; buf = '';
+  $('q').textContent = q; buf = '';
+  $('heard').innerHTML = lastShow ? '<span style="font-size:22px;font-weight:bold">✓ ' + lastShow + '</span>' : '';
   stopListen();
-  speak(q, startListen);
+  const say = (lastEcho ? lastEcho + '。' : '') + q;   // 復唱してから次の質問
+  lastEcho = ''; lastShow = '';
+  speak(say, startListen);
+}
+let lastEcho = '', lastShow = '';
+const UNIT_YOMI = {cm:'センチ', g:'グラム', ml:'ミリリットル'};
+function echoOf(it, v){ if(v === '') return 'なし'; return it.u ? v + UNIT_YOMI[it.u] : v; }
+// ひらがな・カタカナで聞き取られた数字を漢数字に（「さんてんご」→ 三点五 → 3.5）
+function kanaNum(s){
+  [['ろっぴゃく','六百'],['はっぴゃく','八百'],['さんびゃく','三百'],['ロッピャク','六百'],['ハッピャク','八百'],['サンビャク','三百'],['せん','千'],['きゅう','九'],['キュウ','九'],['じゅう','十'],['ジュウ','十'],['ひゃく','百'],['ヒャク','百'],['いち','一'],['イチ','一'],
+   ['さん','三'],['サン','三'],['よん','四'],['ヨン','四'],['ろく','六'],['ロク','六'],['なな','七'],['ナナ','七'],
+   ['はち','八'],['ハチ','八'],['ぜろ','〇'],['ゼロ','〇'],['れい','〇'],['てん','点'],['テン','点'],['に','二'],['ニ','二'],['ご','五'],['ゴ','五']]
+   .forEach(([k, v]) => { s = s.split(k).join(v); });
+  return s;
 }
 function startListen(){
   if(!running) return;
@@ -313,8 +327,8 @@ function handle(text){
     if(/いいえ|まだ|やめ|しない/.test(t)){ stopAll(); status('確認して「保存する」を押してください'); return true; }
     return false;
   }
-  if(/^(まだ)(です)?$/.test(t)){ markPending(ITEMS[idx].f); idx++; ask(); return true; }
-  if(/^(飛ばす|飛ばして|とばす|とばして|スキップ|なし|無し)(です)?$/.test(t)){ setVal(ITEMS[idx].f,''); idx++; ask(); return true; }
+  if(/^(まだ)(です)?$/.test(t)){ markPending(ITEMS[idx].f); lastEcho = 'あとで'; lastShow = ITEMS[idx].k + '：あとで'; idx++; ask(); return true; }
+  if(/^(飛ばす|飛ばして|とばす|とばして|スキップ|なし|無し)(です)?$/.test(t)){ setVal(ITEMS[idx].f,''); lastEcho = 'なし'; lastShow = ITEMS[idx].k + '：なし'; idx++; ask(); return true; }
   if(!/です$/.test(t)) return false;
   const body = t.replace(/です$/,''); const it = ITEMS[idx];
   if(it.text){
@@ -328,11 +342,13 @@ function handle(text){
   } else if(it.code){
     setVal(it.f, kanaToAbc(kanjiToNum(body.replace(/^(は|が)/,''))).replace(/[^0-9A-Za-z]/g,'').toUpperCase());
   } else {
-    const n = kanjiToNum(body).replace(/(\d)点(\d)/g,'$1.$2'); // 「2点1」→2.1
+    const n = kanjiToNum(kanaNum(body)).replace(/(\d)点(\d)/g,'$1.$2'); // 「2点1」「さんてんご」→ 小数
     const m = n.match(/\d+(\.\d+)?/);
     if(!m){ status('数字が聞き取れませんでした。もう一度どうぞ'); buf=''; return true; }
     setVal(it.f, m[0]); // 単位は付けず数字だけ
   }
+  const val = $('v_' + it.f).value;
+  lastEcho = echoOf(it, val); lastShow = it.k + '：' + val + (it.u ? ' ' + it.u : '');
   idx++; ask(); return true;
 }
 function setupRec(){
@@ -554,25 +570,28 @@ $('sClear').onclick = () => {
   $('sResults').innerHTML = ''; sStatus('クリアしました'); window.scrollTo(0, 0);
 };
 /* --- サイズの音声入力 --- */
-const MITEMS = [['m_t','高さは？'],['m_ya','持ち手ありの横幅は？'],['m_yn','持ち手なしの横幅は？'],['m_ok','奥行きは？'],['m_w','重さは？']];
+const MITEMS = [['m_t','高さは？','センチ','高さ'],['m_ya','持ち手ありの横幅は？','センチ','横(有)'],['m_yn','持ち手なしの横幅は？','センチ','横(無)'],['m_ok','奥行きは？','センチ','奥行き'],['m_w','重さは？','グラム','重さ']];
+let mEcho = '', mShow = '';
 let midx = 0;
 function askM(){
   if(midx >= MITEMS.length){ stopAll(); $('mQ').textContent = '入力が終わりました'; speak('終わりました', ()=>{}); renderHits(); return; }
-  $('mQ').textContent = MITEMS[midx][1]; $('mHeard').textContent = ''; buf = '';
+  $('mQ').textContent = MITEMS[midx][1]; $('mHeard').innerHTML = mShow ? '<b style="font-size:20px">✓ ' + mShow + '</b>' : ''; buf = '';
   listening = false;
   try{ if(rec) rec.abort(); }catch(e){}
   rec = null; setupRec();   // iPhone対策：質問ごとに聞き取りを作り直す
-  speak(MITEMS[midx][1], startListen);
+  const say = (mEcho ? mEcho + '。' : '') + MITEMS[midx][1]; mEcho = ''; mShow = '';
+  speak(say, startListen);
 }
 function handleMeasure(text){
   const t = text.normalize('NFKC').replace(/[\s。、]/g,'').replace(/\.(?!\d)/g,'');
   if(/戻って|もどって/.test(t)){ midx = Math.max(0, midx-1); askM(); return; }
-  if(/^(飛ばす|飛ばして|とばす|とばして|スキップ|なし|無し|まだ)(です)?$/.test(t)){ midx++; askM(); return; }
+  if(/^(飛ばす|飛ばして|とばす|とばして|スキップ|なし|無し|まだ)(です)?$/.test(t)){ mEcho = 'なし'; mShow = MITEMS[midx][3] + '：なし'; midx++; askM(); return; }
   if(/^(終わり|おわり|終了)(です)?$/.test(t)){ midx = MITEMS.length; askM(); return; }
   if(!/です$/.test(t)) return;
-  const n = kanjiToNum(t.replace(/です$/,'')).replace(/(\d)点(\d)/g,'$1.$2').match(/\d+(\.\d+)?/);
+  const n = kanjiToNum(kanaNum(t.replace(/です$/,''))).replace(/(\d)点(\d)/g,'$1.$2').match(/\d+(\.\d+)?/);
   if(!n){ $('mHeard').textContent = '数字が聞き取れませんでした。もう一度どうぞ'; buf=''; return; }
   $(MITEMS[midx][0]).value = n[0]; $(MITEMS[midx][0]).dispatchEvent(new Event('input'));
+  mEcho = n[0] + MITEMS[midx][2]; mShow = MITEMS[midx][3] + '：' + n[0];
   midx++; askM();
 }
 $('mVoice').onclick = () => {
